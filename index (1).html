@@ -1,0 +1,303 @@
+<title>فاحص الروابط</title>
+<meta name="claude:search" content="Link safety checker in Arabic. Paste a URL and the page analyses it locally for phishing and scam signs (no HTTPS, IP address, fake brand names, shorteners, risky domain endings), shows a safe, suspicious or dangerous verdict, and gives one-tap links to check the same link on VirusTotal, Google Safe Browsing, urlscan and URLVoid. Similar to a URL scanner or phishing checker.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one centred column, input on top, verdict card, findings list, then deeper-check links */
+:root {
+  --bg: #f3f6f8;
+  --surface: #ffffff;
+  --fg: #12202b;
+  --muted: #5a6c7a;
+  --line: #d9e1e7;
+  --accent: #0a6b8a;
+  --good: #11784a;
+  --good-bg: #e0f3ea;
+  --warn: #9a5b00;
+  --warn-bg: #fdefd2;
+  --bad: #b3261e;
+  --bad-bg: #fbe1de;
+  --font-body: "Tajawal", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0c141a; --surface: #14202a; --fg: #e6eef3; --muted: #92a5b3; --line: #243441;
+    --accent: #4cc3e6; --good: #4fd394; --good-bg: #123626; --warn: #f0b04a; --warn-bg: #3a2a0c;
+    --bad: #ff8a80; --bad-bg: #411a17; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0c141a; --surface: #14202a; --fg: #e6eef3; --muted: #92a5b3; --line: #243441;
+  --accent: #4cc3e6; --good: #4fd394; --good-bg: #123626; --warn: #f0b04a; --warn-bg: #3a2a0c;
+  --bad: #ff8a80; --bad-bg: #411a17; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+  padding-block: 28px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+main { max-width: 680px; margin: 0 auto; display: grid; gap: 20px; min-width: 0; }
+h1 { font-size: clamp(1.8rem, 6vw, 2.4rem); font-weight: 800; margin: 0; text-wrap: balance; line-height: 1.2; }
+.lead { color: var(--muted); margin: 6px 0 0; }
+form { display: flex; gap: 8px; flex-wrap: wrap; }
+input[type="text"] {
+  flex: 1 1 260px; min-width: 0; padding: 14px 16px; font: 500 15px var(--font-mono);
+  background: var(--surface); color: var(--fg); border: 1.5px solid var(--line); border-radius: 8px;
+  direction: ltr; text-align: left;
+}
+input[type="text"]::placeholder { color: var(--muted); }
+input[type="text"]:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button.go {
+  padding: 14px 26px; font: 700 16px var(--font-body); background: var(--accent); color: var(--bg);
+  border: 0; border-radius: 8px; cursor: pointer;
+}
+.examples { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 14px; }
+.chip {
+  font: 400 13px var(--font-mono); direction: ltr; background: transparent; color: var(--accent);
+  border: 1px solid var(--line); border-radius: 99px; padding: 3px 12px; cursor: pointer;
+}
+.verdict { border-radius: 10px; padding: 18px 18px 16px; display: grid; gap: 4px; border: 1.5px solid transparent; }
+.verdict[data-level="good"] { background: var(--good-bg); border-color: var(--good); color: var(--good); }
+.verdict[data-level="warn"] { background: var(--warn-bg); border-color: var(--warn); color: var(--warn); }
+.verdict[data-level="bad"] { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+.verdict h2 { margin: 0; font-size: 1.5rem; font-weight: 800; }
+.verdict p { margin: 0; color: var(--fg); }
+.host { font: 500 14px var(--font-mono); direction: ltr; text-align: right; overflow-wrap: anywhere; color: var(--fg); }
+.meter { display: flex; gap: 4px; margin-top: 8px; }
+.meter i { flex: 1; height: 6px; border-radius: 3px; background: color-mix(in srgb, currentColor 22%, transparent); }
+.meter i.on { background: currentColor; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+.panel h3 { margin: 0 0 10px; font-size: 1.05rem; font-weight: 700; }
+ul.findings { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+ul.findings li { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; min-width: 0; }
+.tag { font-size: 12px; font-weight: 700; padding: 1px 9px; border-radius: 99px; white-space: nowrap; margin-top: 2px; }
+.tag.bad { background: var(--bad-bg); color: var(--bad); }
+.tag.warn { background: var(--warn-bg); color: var(--warn); }
+.tag.ok { background: var(--good-bg); color: var(--good); }
+.deep { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.deep a {
+  display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px;
+  text-decoration: none; color: var(--fg); background: var(--bg);
+}
+.deep a b { color: var(--accent); direction: ltr; text-align: right; }
+.deep a span { font-size: 13px; color: var(--muted); }
+.deep a:hover { border-color: var(--accent); }
+.note { font-size: 14px; color: var(--muted); margin: 0; }
+.topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; font: 700 18px var(--font-mono); letter-spacing: .02em; }
+.badge { font-size: 13px; font-weight: 700; color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: 2px 12px; }
+.hero { padding-block: 10px 2px; }
+.hero h1 { font-size: clamp(2rem, 7vw, 2.8rem); letter-spacing: -.01em; }
+.lead { max-width: 52ch; font-size: 1.05rem; }
+input[type="text"] { padding: 16px 18px; font-size: 16px; box-shadow: 0 1px 0 var(--line); }
+button.go { box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 25%, transparent); }
+.verdict h2 { display: flex; align-items: center; gap: 10px; }
+.verdict h2 svg { flex: none; }
+.tips { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.tips li { display: grid; gap: 2px; min-width: 0; padding-inline-start: 12px; border-inline-start: 2px solid var(--accent); }
+.tips b { font-size: 15px; }
+.tips span { font-size: 14px; color: var(--muted); }
+footer.foot { display: grid; gap: 4px; text-align: center; padding-top: 18px; border-top: 1px solid var(--line); }
+footer.foot b { color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) { .verdict { animation: rise .25s ease-out; } }
+@keyframes rise { from { opacity: .4; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+</style>
+
+<main dir="rtl" lang="ar">
+  <div class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M16 3 5 7v8c0 7 4.6 12.2 11 14 6.4-1.8 11-7 11-14V7L16 3z" fill="var(--accent)"/><path d="m11 16 3.5 3.5L21.5 12" fill="none" stroke="var(--bg)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span dir="ltr">Yahya</span>
+    </div>
+    <span class="badge">فحص مجاني</span>
+  </div>
+  <header class="hero">
+    <h1>فاحص الروابط</h1>
+    <p class="lead">حط الرابط اللي يشككك وتعرف في ثواني واش فيه علامات تصيّد أو احتيال، قبل ما تفتحو.</p>
+  </header>
+
+  <form id="f" autocomplete="off">
+    <input type="text" id="url" name="url" placeholder="https://example.com/..." inputmode="url" aria-label="الرابط" spellcheck="false">
+    <button class="go" type="submit">افحص</button>
+  </form>
+  <div class="examples">جرب:
+    <button type="button" class="chip" data-u="https://www.google.com">google.com</button>
+    <button type="button" class="chip" data-u="http://paypal-secure-login.verify-account.xyz/signin">paypal-secure-login…xyz</button>
+    <button type="button" class="chip" data-u="http://192.168.4.20:8080/free-gift/claim.apk">192.168.4.20/claim.apk</button>
+  </div>
+
+  <section id="out" hidden aria-live="polite">
+    <div class="verdict" id="verdict" data-level="good">
+      <h2 id="vt"></h2>
+      <p id="vd"></p>
+      <div class="host" id="vh"></div>
+      <div class="meter" id="meter" aria-hidden="true"></div>
+    </div>
+  </section>
+
+  <section class="panel" id="fp" hidden>
+    <h3>شنو لقينا</h3>
+    <ul class="findings" id="fl"></ul>
+  </section>
+
+  <section class="panel" id="dp" hidden>
+    <h3>فحص أعمق بنفس الرابط</h3>
+    <div class="deep" id="deep"></div>
+    <p class="note" style="margin-top:12px">الفاحص هذا يحلل شكل الرابط غير في المتصفح تاعك، ما يتصلش بالموقع. إذا قال "ما لقيناش مؤشرات" ما يعنيش أنو الموقع آمن 100%. كمل بواحد من المواقع فوق، خاصة قبل ما تدخل كلمة سر أو معلومات بنكية.</p>
+  </section>
+
+  <section class="panel">
+    <h3>كيفاش تعرف رابط مشكوك</h3>
+    <ul class="tips">
+      <li><b>شوف الاسم مليح</b><span>paypa1.com ماشي paypal.com. حرف واحد يبدل الموقع كامل.</span></li>
+      <li><b>ما تثقش في الاستعجال</b><span>"حسابك موقوف" و"ربحت جائزة" حيل معروفة.</span></li>
+      <li><b>ما تحمّلش ملفات غريبة</b><span>خاصة .apk و.exe من رابط جاك في رسالة.</span></li>
+    </ul>
+  </section>
+
+  <footer class="note foot">
+    <span>صنع بواسطة <b dir="ltr">Yahya</b></span>
+    <span>التحليل يتم في المتصفح تاعك، والروابط ما تتبعتش لأي سيرفر.</span>
+  </footer>
+</main>
+
+<script>
+(function () {
+  var BRANDS = {
+    paypal: ["paypal.com"], google: ["google.com", "google.dz", "gmail.com"], facebook: ["facebook.com", "fb.com"],
+    instagram: ["instagram.com"], apple: ["apple.com", "icloud.com"], microsoft: ["microsoft.com", "live.com", "office.com"],
+    amazon: ["amazon.com"], netflix: ["netflix.com"], whatsapp: ["whatsapp.com"], tiktok: ["tiktok.com"],
+    binance: ["binance.com"], telegram: ["telegram.org", "t.me"], youtube: ["youtube.com", "youtu.be"],
+    algerieposte: ["poste.dz", "algeriepost.dz"], baridimob: ["poste.dz"], ooredoo: ["ooredoo.dz"],
+    djezzy: ["djezzy.dz"], mobilis: ["mobilis.dz"], steam: ["steampowered.com", "steamcommunity.com"],
+    roblox: ["roblox.com"], discord: ["discord.com", "discord.gg"]
+  };
+  var SHORTENERS = ["bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "cutt.ly", "rebrand.ly", "shorturl.at", "ow.ly", "tiny.cc", "rb.gy", "lnkd.in"];
+  var BAD_TLDS = ["zip", "mov", "tk", "ml", "ga", "cf", "gq", "xyz", "top", "click", "work", "support", "icu", "buzz", "rest", "cfd", "sbs", "monster", "cyou", "live"];
+  var WORDS = ["login", "signin", "verify", "secure", "update", "account", "password", "bank", "gift", "free", "prize", "claim", "wallet", "bonus", "recover", "suspend", "confirm"];
+  var BAD_FILES = ["exe", "apk", "scr", "msi", "bat", "cmd", "jar", "vbs", "zip", "rar", "iso"];
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(s) { var d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+
+  function matchesDomain(host, d) { return host === d || host.slice(-(d.length + 1)) === "." + d; }
+
+  function analyse(raw) {
+    var txt = raw.trim();
+    if (!txt) return null;
+    var hadScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(txt);
+    var u;
+    try { u = new URL(hadScheme ? txt : "https://" + txt); } catch (e) { return { invalid: true }; }
+    var host = u.hostname.toLowerCase();
+    var f = [], score = 0;
+    function add(pts, level, msg) { score += pts; f.push({ level: level, msg: msg }); }
+
+    if (u.protocol === "http:") add(2, "bad", "الرابط بـ HTTP بلا تشفير. أي معلومة تدخلها تقدر تتشاف.");
+    else if (u.protocol === "https:") f.push({ level: "ok", msg: "الرابط بـ HTTPS (مشفر). هذا وحدو ما يثبتش أنو الموقع صادق." });
+    else add(3, "bad", "نوع الرابط غريب (" + esc(u.protocol) + ").");
+
+    var isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.indexOf(":") > -1;
+    if (isIp) add(3, "bad", "الرابط يستعمل عنوان IP بدل اسم موقع. المواقع العادية ما دايرتش هكا.");
+
+    if (raw.indexOf("@") > -1 && /@/.test(u.href.split("?")[0].split("#")[0].replace(/^[a-z]+:\/\//i, "")) || u.username) {
+      add(3, "bad", "فيه علامة @ في الرابط. ممكن يخبي الوجهة الحقيقية.");
+    }
+    if (host.indexOf("xn--") > -1 || /[^\x00-\x7f]/.test(host)) add(3, "bad", "الاسم فيه حروف مموهة (punycode). تقدر يقلد موقع معروف.");
+
+    if (SHORTENERS.indexOf(host) > -1) add(2, "warn", "رابط مختصر. ما تعرفش وين يودي حتى تفتحو.");
+
+    var labels = host.split(".");
+    var tld = labels[labels.length - 1];
+    if (!isIp && BAD_TLDS.indexOf(tld) > -1) add(2, "warn", "النهاية ." + esc(tld) + " كثير تتستعمل في مواقع الاحتيال.");
+
+    if (!isIp && labels.length >= 5) add(2, "warn", "برشا نقاط في الاسم (" + labels.length + " أجزاء). حيلة معروفة لتخبية الاسم الحقيقي.");
+    else if (!isIp && labels.length === 4) add(1, "warn", "الاسم فيه subdomains كثار.");
+
+    var hy = (host.match(/-/g) || []).length;
+    if (hy >= 3) add(1, "warn", "برشا شرطات في الاسم (" + hy + ").");
+    if ((host.match(/\d/g) || []).length >= 4 && !isIp) add(1, "warn", "برشا أرقام في اسم الموقع.");
+
+    var fake = null, trusted = false;
+    Object.keys(BRANDS).forEach(function (b) {
+      var real = BRANDS[b].some(function (d) { return matchesDomain(host, d); });
+      if (real) trusted = true;
+      else if (!fake && host.indexOf(b) > -1) fake = b;
+    });
+    if (fake) add(4, "bad", "الاسم فيه \"" + esc(fake) + "\" لكن الموقع ماشي الموقع الرسمي. هذا شكل تقليد كلاسيكي.");
+    else if (trusted) f.push({ level: "ok", msg: "الدومين تاع موقع معروف ورسمي." });
+
+    if (!trusted) {
+      var hay = (host + u.pathname).toLowerCase();
+      var hits = WORDS.filter(function (w) { return hay.indexOf(w) > -1; });
+      if (hits.length) add(Math.min(2, hits.length), "warn", "كلمات تتكرر في الاحتيال: " + esc(hits.slice(0, 4).join("، ")) + ".");
+    }
+
+    var ext = (u.pathname.split(".").pop() || "").toLowerCase();
+    if (u.pathname.indexOf(".") > -1 && BAD_FILES.indexOf(ext) > -1) add(2, "bad", "الرابط يحمّل ملف ." + esc(ext) + ". ما تفتحوش إلا إذا تعرف مصدرو.");
+
+    if (u.port && u.port !== "80" && u.port !== "443") add(1, "warn", "بورت غير عادي (" + esc(u.port) + ").");
+    if (u.href.length > 120) add(1, "warn", "رابط طويل بزاف (" + u.href.length + " حرف).");
+
+    var level = score >= 4 ? "bad" : score >= 2 ? "warn" : "good";
+    return { url: u, host: host, score: score, level: level, findings: f };
+  }
+
+  var TEXT = {
+    good: ["ما لقيناش مؤشرات خطر", "شكل الرابط عادي. هذا ما يضمنش أنو الموقع آمن، دير فحص أعمق إذا كان يطلب منك معلومات."],
+    warn: ["مشكوك فيه", "فيه علامات تخلي تحذر. ما تدخلش كلمة سر ولا معلومات بنكية قبل ما تتأكد."],
+    bad:  ["خطير، ما تفتحوش", "فيه برشا علامات تصيّد أو احتيال. الأحسن تبعد عليه."]
+  };
+
+  function render(r) {
+    var out = $("out"), fp = $("fp"), dp = $("dp");
+    if (!r) { out.hidden = fp.hidden = dp.hidden = true; return; }
+    if (r.invalid) {
+      out.hidden = false; fp.hidden = dp.hidden = true;
+      var v = $("verdict"); v.dataset.level = "warn";
+      $("vt").textContent = "الرابط ما يخدمش"; $("vd").textContent = "تأكد أنك نسخت الرابط كامل، ثم حاول مرة أخرى.";
+      $("vh").textContent = ""; $("meter").innerHTML = "";
+      return;
+    }
+    out.hidden = fp.hidden = dp.hidden = false;
+    $("verdict").dataset.level = r.level;
+    var ICONS = {
+      good: '<path d="M12 2 4 5v6c0 5 3.4 9 8 10 4.6-1 8-5 8-10V5l-8-3z" fill="currentColor" opacity=".2"/><path d="m8 12 3 3 5-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+      warn: '<path d="M12 3 2 20h20L12 3z" fill="currentColor" opacity=".2"/><path d="M12 9v5m0 3v.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+      bad: '<circle cx="12" cy="12" r="10" fill="currentColor" opacity=".2"/><path d="m8.5 8.5 7 7m0-7-7 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'
+    };
+    $("vt").innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">' + ICONS[r.level] + '</svg><span>' + TEXT[r.level][0] + '</span>';
+    $("vd").textContent = TEXT[r.level][1];
+    $("vh").textContent = r.host;
+    var m = "", n = Math.min(r.score, 6);
+    for (var i = 0; i < 6; i++) m += '<i class="' + (i < n ? "on" : "") + '"></i>';
+    $("meter").innerHTML = m;
+
+    var order = { bad: 0, warn: 1, ok: 2 }, names = { bad: "خطر", warn: "انتبه", ok: "عادي" };
+    r.findings.sort(function (a, b) { return order[a.level] - order[b.level]; });
+    $("fl").innerHTML = r.findings.map(function (x) {
+      return '<li><span class="tag ' + x.level + '">' + names[x.level] + '</span><span>' + x.msg + '</span></li>';
+    }).join("") || '<li><span class="tag ok">عادي</span><span>ما لقينا حتى حاجة غريبة.</span></li>';
+
+    var href = encodeURIComponent(r.url.href), h = encodeURIComponent(r.host);
+    var links = [
+      ["VirusTotal", "يفحص بعشرات محركات الحماية", "https://www.virustotal.com/gui/search/" + href],
+      ["Google Safe Browsing", "يقلك إذا قوقل صنفو خطير", "https://transparencyreport.google.com/safe-browsing/search?url=" + href],
+      ["urlscan.io", "يفتحو في بيئة معزولة ويوريك الصورة", "https://urlscan.io/search/#" + h],
+      ["URLVoid", "سمعة الموقع في القوائم السوداء", "https://www.urlvoid.com/scan/" + h + "/"]
+    ];
+    $("deep").innerHTML = links.map(function (l) {
+      return '<a href="' + l[2] + '" target="_blank" rel="noopener noreferrer"><b>' + l[0] + '</b><span>' + l[1] + '</span></a>';
+    }).join("");
+  }
+
+  function run(v) { render(analyse(v)); }
+  $("f").addEventListener("submit", function (e) { e.preventDefault(); run($("url").value); });
+  document.querySelectorAll(".chip").forEach(function (c) {
+    c.addEventListener("click", function () { $("url").value = c.dataset.u; run(c.dataset.u); });
+  });
+})();
+</script>
